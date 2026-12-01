@@ -513,6 +513,7 @@ function sendCollectorInit(init) {
         {
           action: 'voidr:injectCollectorAndInit',
           initOptions,
+          appName: init.appName,
           lifecycleGeneration: init.lifecycleGeneration || null,
         },
         (response) => {
@@ -1082,6 +1083,7 @@ async function startVoidrSessionRecording(testCaseName, options = {}) {
             slug,
             userId,
             effectiveName,
+            appName: options.appName,
             apiKey: options.apiKey,
             applicationId: options.applicationId || slug,
             environmentSlug: options.environmentSlug,
@@ -1746,7 +1748,7 @@ async function startVoidrSessionRecording(testCaseName, options = {}) {
         { action: 'voidr:discardSession', lifecycleGeneration },
         (response) => {
           const error = chrome.runtime.lastError?.message || response?.error;
-          if (!response?.success || error) {
+          if ((!response?.success && !response?.alreadyFinalized) || error) {
             restartBtn.disabled = false;
             showDiscardFailedBanner(error);
             return;
@@ -1758,6 +1760,10 @@ async function startVoidrSessionRecording(testCaseName, options = {}) {
           if (voiceStatusListener) chrome.runtime.onMessage.removeListener(voiceStatusListener);
           captureSignalCleanup?.();
           document.querySelectorAll('.voidr-rec-countdown').forEach((n) => n.remove());
+          if (response.alreadyFinalized) {
+            showRecordingDoneBanner(mode);
+            return;
+          }
           startVoidrSessionRecording(testCaseName, { ...options, skipCountdown: false });
         },
       );
@@ -1775,7 +1781,7 @@ async function startVoidrSessionRecording(testCaseName, options = {}) {
         { action: 'voidr:discardSession', lifecycleGeneration },
         (response) => {
           const error = chrome.runtime.lastError?.message || response?.error;
-          if (!response?.success || error) {
+          if ((!response?.success && !response?.alreadyFinalized) || error) {
             deleteBtn.disabled = false;
             showDiscardFailedBanner(error);
             return;
@@ -1787,7 +1793,8 @@ async function startVoidrSessionRecording(testCaseName, options = {}) {
           if (voiceStatusListener) chrome.runtime.onMessage.removeListener(voiceStatusListener);
           captureSignalCleanup?.();
           document.querySelectorAll('.voidr-rec-countdown').forEach((n) => n.remove());
-          showDiscardedBanner();
+          if (response.alreadyFinalized) showRecordingDoneBanner(mode);
+          else showDiscardedBanner();
         },
       );
     });
@@ -1845,11 +1852,12 @@ async function startVoidrSessionRecording(testCaseName, options = {}) {
                   resolve({
                     success: false,
                     finalized: false,
+                    confirmationPending: true,
                     error: chrome.runtime.lastError.message,
                   });
                   return;
                 }
-                resolve(res || { success: false, finalized: false });
+                resolve(res || { success: false, finalized: false, confirmationPending: true });
               },
             );
           }),
@@ -1859,7 +1867,7 @@ async function startVoidrSessionRecording(testCaseName, options = {}) {
                 resolve({
                   success: false,
                   finalized: false,
-                  timeout: true,
+                  confirmationPending: true,
                   error: 'Recording stop timed out',
                 }),
               25000,
@@ -1870,6 +1878,7 @@ async function startVoidrSessionRecording(testCaseName, options = {}) {
         stopResult = {
           success: false,
           finalized: false,
+          confirmationPending: true,
           error: error?.message || String(error),
         };
       }
@@ -1879,6 +1888,7 @@ async function startVoidrSessionRecording(testCaseName, options = {}) {
           ? globalThis.VoidrSessionStopHelpers.isConfirmedCapture(stopResult)
           : stopResult?.success === true && stopResult?.finalized === true;
       if (!captureConfirmed) {
+        if (!panel.isConnected) return;
         if (options.verification) {
           renderVerificationHandoff(panel, 'failed', options, {
             error: stopResult?.error,
@@ -1889,7 +1899,7 @@ async function startVoidrSessionRecording(testCaseName, options = {}) {
           stopBtn.textContent = 'Tentar novamente';
           stopBtn.title = stopResult?.error || 'Não foi possível finalizar a gravação';
         }
-        showCaptureFailedBanner();
+        showCaptureFailedBanner(stopResult?.confirmationPending);
         return;
       }
 
@@ -2062,13 +2072,16 @@ function showDiscardFailedBanner(reason) {
   }, 10000);
 }
 
-function showCaptureFailedBanner() {
+function showCaptureFailedBanner(confirmationPending) {
   document.querySelectorAll('.voidr-onb-done').forEach((n) => n.remove());
   const banner = document.createElement('div');
   banner.className = 'voidr-onb-done voidr-onb-done--warn';
+  const message = confirmationPending
+    ? 'A finalização ainda não foi confirmada. Clique em “Tentar novamente” para verificar a mesma gravação.'
+    : 'A gravação não foi selada. Clique em “Tentar novamente”; seus dados continuam preservados.';
   banner.innerHTML = `
     ${voidrIcon('AlertCircle', 14)}
-    A gravação não foi selada. Clique em “Tentar novamente”; seus dados continuam preservados.
+    ${message}
   `;
   document.documentElement.appendChild(banner);
   setTimeout(() => {
@@ -2174,6 +2187,7 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
       break;
     case 'voidr:startSessionRecording':
       startVoidrSessionRecording(request.testCaseName || 'Test Case', {
+        appName: request.appName,
         mode: request.mode,
         slug: request.slug,
         applicationId: request.applicationId,
@@ -2215,6 +2229,7 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
         .querySelectorAll('.voidr-rec-border, .voidr-rec-countdown, .voidr-rec-panel')
         .forEach((n) => n.remove());
       startVoidrSessionRecording(request.testCaseName || 'Test Case', {
+        appName: request.appName,
         mode: request.mode,
         slug: request.applicationId,
         applicationId: request.applicationId,
@@ -2245,6 +2260,15 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
             (!request.lifecycleGeneration ||
               activeHandoffPanel.dataset.voidrLifecycleGeneration === request.lifecycleGeneration),
         );
+        const recordingPanel = document.querySelector('.voidr-rec-panel');
+        const currentGeneration = recordingPanel?.dataset.voidrLifecycleGeneration;
+        if (
+          currentGeneration &&
+          request.lifecycleGeneration &&
+          currentGeneration !== request.lifecycleGeneration
+        ) {
+          break;
+        }
         document
           .querySelectorAll(
             preserveHandoff
