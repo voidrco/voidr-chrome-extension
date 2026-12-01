@@ -71,7 +71,7 @@
     ],
     // Options passed to VoidrCollector.init
     initOptions: {
-      apiKey: '234db192-f549-4a99-a9f6-b20e54c6f9ba', // API Key da conta de testes
+      apiKey: 'YOUR_COLLECTOR_API_KEY',
       user: {
         id: 'voidr-philips-01',
         email: 'contact@voidr.co',
