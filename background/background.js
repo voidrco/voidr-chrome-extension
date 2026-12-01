@@ -105,6 +105,9 @@ let lastPopupWindowId = null;
 let lastActiveContentTabId = null;
 
 const ACTIVE_RECORDING_STORAGE_KEY = 'voidrActiveRecording';
+const COMPLETED_CAPTURE_STORAGE_KEY = 'voidrCompletedCaptures';
+const COMPLETED_CAPTURE_TTL_MS = 15 * 60 * 1000;
+const MAX_COMPLETED_CAPTURES = 10;
 const AUTH_SYNC_SUPPRESSED_KEY = 'voidrAuthSyncSuppressed';
 
 async function isAuthSyncSuppressed() {
@@ -135,6 +138,46 @@ const lastCollectorStartupFailure = new Map();
 function isTrustedAssistantSender(sender) {
   const popupRoot = chrome.runtime.getURL('popup/');
   return typeof sender?.url === 'string' && sender.url.startsWith(popupRoot);
+}
+
+async function readCompletedCaptures() {
+  const stored = await chrome.storage.session.get([COMPLETED_CAPTURE_STORAGE_KEY]);
+  const captures = stored[COMPLETED_CAPTURE_STORAGE_KEY];
+  return Array.isArray(captures)
+    ? captures.filter((capture) => Date.now() - capture.capturedAt < COMPLETED_CAPTURE_TTL_MS)
+    : [];
+}
+
+async function getCompletedCapture(generation, sender) {
+  if (typeof generation !== 'string' || !generation) return null;
+  const captures = await readCompletedCaptures();
+  return (
+    captures.find(
+      (capture) =>
+        capture.result.lifecycleGeneration === generation &&
+        (isTrustedAssistantSender(sender) || capture.tabIds.includes(sender?.tab?.id)),
+    ) || null
+  );
+}
+
+async function saveCompletedCapture(result, tabIds) {
+  const captures = await readCompletedCaptures();
+  const capturedAt = Date.now();
+  const retained = captures.filter(
+    (capture) => capture.result.lifecycleGeneration !== result.lifecycleGeneration,
+  );
+  await chrome.storage.session.set({
+    [COMPLETED_CAPTURE_STORAGE_KEY]: [{ result, tabIds, capturedAt }, ...retained].slice(
+      0,
+      MAX_COMPLETED_CAPTURES,
+    ),
+    voidrLastCapture: {
+      sessionId: result.sessionId,
+      capturedAt,
+      sealed: true,
+      metadata: result.captureMetadata,
+    },
+  });
 }
 
 // Helpers to persist assistant window id across service worker restarts
@@ -259,6 +302,7 @@ function normalizeActiveRecording(recording) {
       forcedSessionId: canonicalSessionId,
     },
     testCaseName: recording.testCaseName || recording.initOptions?.meta?.testCase || 'Test Case',
+    appName: typeof recording.appName === 'string' ? recording.appName : null,
     mode: recording.mode || recording.initOptions?.meta?.mode || 'test-case',
     onboardingRunId:
       recording.onboardingRunId || recording.initOptions?.meta?.onboardingRunId || null,
@@ -1246,6 +1290,7 @@ async function sendResumeRecordingUi(tabId, recording, { showCountdown = false }
   const payload = {
     action: 'voidr:resumeRecordingUI',
     testCaseName: recording.testCaseName,
+    appName: recording.appName,
     mode: recording.mode,
     onboardingRunId: recording.onboardingRunId,
     code: recording.code,
@@ -2580,6 +2625,7 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
             canonicalSessionId,
             initOptions,
             testCaseName: request.initOptions?.meta?.testCase || 'Test Case',
+            appName: request.appName,
             mode: request.initOptions?.meta?.mode || 'test-case',
             onboardingRunId: request.initOptions?.meta?.onboardingRunId,
             code: request.initOptions?.meta?.code || null,
@@ -3324,6 +3370,10 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     case 'voidr:discardSession':
       (async () => {
         const recording = await hydrateActiveRecording();
+        if (await getCompletedCapture(request.lifecycleGeneration, sender).catch(() => null)) {
+          sendResponse({ success: false, alreadyFinalized: true });
+          return;
+        }
         const tabId = sender?.tab?.id ?? null;
         const authorization = VoidrRecordingLifecycle.authorizeDiscardRequest(
           recording,
@@ -3611,6 +3661,27 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
         let resolveStopRequest = sendResponse;
         try {
           priorRecording = await hydrateActiveRecording();
+          if (
+            priorRecording?.lifecycleGeneration !== request.lifecycleGeneration ||
+            priorRecording?.lifecycle === 'stopping'
+          ) {
+            const completed = await getCompletedCapture(request.lifecycleGeneration, sender).catch(
+              () => null,
+            );
+            if (completed) {
+              if (priorRecording?.lifecycleGeneration === request.lifecycleGeneration) {
+                await clearActiveRecordingForGeneration(
+                  request.lifecycleGeneration,
+                  ['stopping'],
+                  async (recording) => {
+                    for (const tabId of recording.trackedTabIds) await disableCspBypassForTab(tabId);
+                  },
+                ).catch(() => false);
+              }
+              sendResponse(completed.result);
+              return;
+            }
+          }
           if (!priorRecording) {
             sendResponse({ success: false, error: 'No active recording to finalize' });
             return;
@@ -3837,6 +3908,28 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
             finalizedSessionIds,
             attachmentError,
           });
+          const captureMetadata =
+            priorRecording.mode === 'test-case' &&
+            !priorRecording.code &&
+            !priorRecording.onboardingRunId &&
+            !activeRunId
+              ? { scenarioName: priorRecording.testCaseName, appName: priorRecording.appName }
+              : null;
+          const completedCapture =
+            captureMetadata && stopOutcome.finalized
+              ? {
+                  success: true,
+                  finalized: true,
+                  sessionId: primarySessionId,
+                  sessionIds: finalizedSessionIds,
+                  lifecycleGeneration: stopToken.generation,
+                  captureMetadata,
+                }
+              : null;
+          const captureTabIds = [
+            ...new Set([...trackedTabIds, senderTabId].filter(Number.isInteger)),
+          ];
+          let captureStored = false;
 
           // Recording lifecycle is governed exclusively by the authoritative
           // collector seal. An attach failure happens after the seal and must
@@ -3848,6 +3941,12 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
               async () => {
                 for (const t of trackedTabIds) {
                   await disableCspBypassForTab(t);
+                }
+                if (completedCapture) {
+                  captureStored = await saveCompletedCapture(completedCapture, captureTabIds)
+                    .catch(() => saveCompletedCapture(completedCapture, captureTabIds))
+                    .then(() => true)
+                    .catch(() => false);
                 }
               },
               { preserveLoopCapability: stopOutcome.attachmentPending },
@@ -3907,16 +4006,19 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
               latestSid &&
               !isLoopCycleCapture &&
               (!activeRunId || onboardingLink.code) &&
-              !stopOutcome.sealFailed
+              !stopOutcome.sealFailed &&
+              (!completedCapture || captureStored)
             ) {
-              await chrome.storage.session.set({
-                voidrLastCapture: {
-                  sessionId: latestSid,
-                  capturedAt: Date.now(),
-                  confirmed: onboardingLink.confirmedSessionIds.includes(latestSid),
-                  code: onboardingLink.code || undefined,
-                },
-              });
+              if (!completedCapture) {
+                await chrome.storage.session.set({
+                  voidrLastCapture: {
+                    sessionId: latestSid,
+                    capturedAt: Date.now(),
+                    confirmed: onboardingLink.confirmedSessionIds.includes(latestSid),
+                    code: onboardingLink.code || undefined,
+                  },
+                });
+              }
               // Reopen the assistant popup so the success screen shows automatically.
               try {
                 const existing = await focusExistingAssistantWindow();
@@ -3943,6 +4045,7 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
               loopTest: loopTestMeta || undefined,
               finalization: finalizations[sid],
               lifecycleGeneration: stopToken.generation,
+              ...(captureMetadata ? { captureMetadata } : {}),
             };
             try {
               chrome.runtime.sendMessage(capturedPayload).catch(() => {});
@@ -4002,6 +4105,7 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
                 }
               : null,
             lifecycleGeneration: stopToken.generation,
+            ...(captureMetadata ? { captureMetadata } : {}),
             verification: verificationCoordinates,
             finalized: stopOutcome.finalized,
             partial: stopOutcome.partial,
@@ -4050,9 +4154,9 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
               stopResponse.verificationError = error?.message || String(error);
             }
           }
-          await chrome.storage.session.set({
-            voidrLastStopResult: { ...stopResponse, stoppedAt: Date.now() },
-          });
+          await chrome.storage.session
+            .set({ voidrLastStopResult: { ...stopResponse, stoppedAt: Date.now() } })
+            .catch(() => {});
           resolveStopRequest(stopResponse);
         } catch (e) {
           if (priorRecording && stopToken && !recordingCleared) {
