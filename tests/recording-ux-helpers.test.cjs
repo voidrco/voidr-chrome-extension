@@ -214,23 +214,23 @@ test('capability token is validated but not copied into active recording state',
   );
 });
 
-test('restart and delete keep controls until discard succeeds and surface failures', () => {
+test('restart and delete keep controls when discard fails or remove them for an already saved capture', () => {
   const content = fs.readFileSync(path.join(root, 'content/content.js'), 'utf8');
   const background = fs.readFileSync(path.join(root, 'background/background.js'), 'utf8');
 
   assert.match(content, /const restartBtn = event\.currentTarget/);
   assert.match(
     content,
-    /if \(!response\?\.success \|\| error\) \{\s*restartBtn\.disabled = false;\s*showDiscardFailedBanner\(error\);\s*return;/,
+    /if \(\(!response\?\.success && !response\?\.alreadyFinalized\) \|\| error\) \{\s*restartBtn\.disabled = false;\s*showDiscardFailedBanner\(error\);\s*return;/,
   );
   assert.match(content, /const deleteBtn = event\.currentTarget/);
   assert.match(
     content,
-    /if \(!response\?\.success \|\| error\) \{\s*deleteBtn\.disabled = false;\s*showDiscardFailedBanner\(error\);\s*return;/,
+    /if \(\(!response\?\.success && !response\?\.alreadyFinalized\) \|\| error\) \{\s*deleteBtn\.disabled = false;\s*showDiscardFailedBanner\(error\);\s*return;/,
   );
   assert.match(
     content,
-    /document\.querySelectorAll\('\.voidr-rec-countdown'\)[\s\S]{0,180}showDiscardedBanner\(\)/,
+    /if \(response\.alreadyFinalized\) showRecordingDoneBanner\(mode\);\s*else showDiscardedBanner\(\)/,
   );
   assert.match(content, /showDiscardFailedBanner\(error\)/);
   assert.match(background, /authorizeDiscardRequest/);

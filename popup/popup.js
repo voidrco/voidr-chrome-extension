@@ -77,10 +77,12 @@ document.addEventListener('DOMContentLoaded', async () => {
           showMainView();
         }
       } else if (currentView === 'test-case-recording' && testCaseRecordingContext) {
+        const metadata = request.captureMetadata ?? testCaseRecordingContext;
         showSessionSummaryView(
           request.sessionId,
-          testCaseRecordingContext.scenarioName,
-          testCaseRecordingContext.appName,
+          metadata.scenarioName,
+          metadata.appName,
+          request.finalization?.sealed === true && request.finalization?.finalized === true,
         );
         testCaseRecordingContext = null;
       }
@@ -148,9 +150,14 @@ async function initializeExtension() {
     const cap = await chrome.storage.session.get(['voidrLastCapture', 'voidrPendingTestCase']);
     const last = cap?.voidrLastCapture;
     if (last?.sessionId && Date.now() - (last.capturedAt || 0) < 15 * 60 * 1000) {
-      const pend = cap?.voidrPendingTestCase || {};
+      const metadata = last.metadata ?? cap?.voidrPendingTestCase ?? {};
       await chrome.storage.session.remove(['voidrLastCapture', 'voidrPendingTestCase']);
-      showSessionSummaryView(last.sessionId, pend.scenarioName, pend.appName, !!last.confirmed);
+      showSessionSummaryView(
+        last.sessionId,
+        metadata.scenarioName,
+        metadata.appName,
+        last.sealed === true || last.confirmed === true,
+      );
       return;
     }
 
@@ -1523,6 +1530,7 @@ async function handleStartTestCaseRecording(app) {
       payload: {
         action: 'voidr:startSessionRecording',
         testCaseName: scenarioName,
+        appName: app.name,
         mode: 'test-case',
         slug: app._id,
         applicationId: app._id,
@@ -1625,9 +1633,6 @@ function showSessionSummaryView(sessionId, scenarioName, appName, preConfirmed =
     return;
   }
 
-  // Already confirmed upstream (code-linked capture via an org-agnostic
-  // endpoint). The org-scoped lookup below cannot see cross-org recording
-  // sessions, so trust the upstream confirmation.
   if (preConfirmed) {
     renderSuccess();
     return;
