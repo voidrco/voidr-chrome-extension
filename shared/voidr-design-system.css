@@ -8,7 +8,7 @@
  * with the product without loading remote application code.
  */
 
-:root {
+.voidr-ds {
   color-scheme: dark;
 
   --background: #050607;
@@ -122,34 +122,34 @@
   }
 }
 
-* {
+:where(.voidr-ds, .voidr-ds *) {
   scrollbar-width: thin;
   scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
 }
 
-*::-webkit-scrollbar {
+:where(.voidr-ds, .voidr-ds *)::-webkit-scrollbar {
   width: 8px;
   height: 8px;
 }
 
-*::-webkit-scrollbar-track {
+:where(.voidr-ds, .voidr-ds *)::-webkit-scrollbar-track {
   background: var(--scrollbar-track);
 }
 
-*::-webkit-scrollbar-thumb {
+:where(.voidr-ds, .voidr-ds *)::-webkit-scrollbar-thumb {
   border: 1px solid var(--scrollbar-track);
   border-radius: var(--radius-md);
   background: var(--scrollbar-thumb);
 }
 
-*::-webkit-scrollbar-thumb:hover {
+:where(.voidr-ds, .voidr-ds *)::-webkit-scrollbar-thumb:hover {
   background: var(--scrollbar-thumb-hover);
 }
 
 @media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
+  :where(.voidr-ds, .voidr-ds *),
+  :where(.voidr-ds, .voidr-ds *)::before,
+  :where(.voidr-ds, .voidr-ds *)::after {
     animation-duration: 1ms !important;
     animation-iteration-count: 1 !important;
     scroll-behavior: auto !important;
@@ -157,16 +157,13 @@
   }
 }
 
-.vdr-mono {
+:where(.voidr-ds) .vdr-mono {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
 
-.vdr-focus-ring:focus-visible,
-button:focus-visible,
-input:focus-visible,
-select:focus-visible,
-textarea:focus-visible {
+:where(.voidr-ds) .vdr-focus-ring:focus-visible,
+:where(.voidr-ds) :is(button, input, select, textarea):focus-visible {
   outline: 2px solid var(--text-secondary);
   outline-offset: 2px;
 }

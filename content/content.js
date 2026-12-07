@@ -568,7 +568,7 @@ function renderVerificationHandoff(panel, state, options, details = {}) {
       options.verification?.cycleNumber,
     error: details.error,
   });
-  panel.className = `voidr-rec-panel voidr-rec-panel--verification voidr-handoff voidr-handoff--${view.tone}`;
+  panel.className = `voidr-ds voidr-rec-panel voidr-rec-panel--verification voidr-handoff voidr-handoff--${view.tone}`;
   markVerificationOverlay(panel);
   panel.setAttribute('role', view.terminal ? 'status' : 'progressbar');
   panel.setAttribute('aria-live', 'polite');
@@ -818,7 +818,7 @@ async function persistRecordingAnnotation(annotationContext, selection) {
 function requestVerificationAnnotationNote(selection) {
   return new Promise((resolve) => {
     const shell = markVerificationOverlay(document.createElement('div'));
-    shell.className = 'voidr-verification-composer-shell';
+    shell.className = 'voidr-ds voidr-verification-composer-shell';
     const selectionLabel =
       selection.kind === 'element'
         ? 'Nota em elemento'
@@ -886,7 +886,7 @@ function incrementVerificationAnnotationCount() {
 function showVerificationAnnotationToast(message) {
   document.querySelectorAll('.voidr-verification-toast').forEach((node) => node.remove());
   const toast = markVerificationOverlay(document.createElement('div'));
-  toast.className = 'voidr-verification-toast';
+  toast.className = 'voidr-ds voidr-verification-toast';
   toast.setAttribute('role', 'status');
   toast.textContent = message;
   document.documentElement.appendChild(toast);
@@ -896,9 +896,9 @@ function showVerificationAnnotationToast(message) {
 function beginElementAnnotation(annotationContext) {
   document.documentElement.style.cursor = 'crosshair';
   const highlight = markVerificationOverlay(document.createElement('div'));
-  highlight.className = 'voidr-verification-element-highlight';
+  highlight.className = 'voidr-ds voidr-verification-element-highlight';
   const hint = markVerificationOverlay(document.createElement('div'));
-  hint.className = 'voidr-verification-selection-hint';
+  hint.className = 'voidr-ds voidr-verification-selection-hint';
   hint.textContent = 'Selecione um elemento · Esc para cancelar';
   document.documentElement.append(highlight, hint);
   const cleanup = () => {
@@ -955,7 +955,7 @@ function beginElementAnnotation(annotationContext) {
 
 function beginRegionAnnotation(annotationContext) {
   const overlay = markVerificationOverlay(document.createElement('div'));
-  overlay.className = 'voidr-verification-region-overlay';
+  overlay.className = 'voidr-ds voidr-verification-region-overlay';
   overlay.innerHTML =
     '<div class="voidr-verification-region-box"></div><div class="voidr-verification-selection-hint">Arraste para selecionar · Esc para cancelar</div>';
   document.documentElement.appendChild(overlay);
@@ -1017,6 +1017,92 @@ async function captureVerificationScreen(annotationContext) {
   }
 }
 
+function enableRecordingToolbarMovement(panel, savedPosition) {
+  const handle = panel.querySelector('.voidr-rec-move');
+  const lifecycleGeneration = panel.dataset.voidrLifecycleGeneration;
+  const margin = 8;
+  let position = { x: 0, y: 0 };
+  let drag = null;
+
+  function move(x, y) {
+    const rect = panel.getBoundingClientRect();
+    const { clientWidth: width, clientHeight: height } = document.documentElement;
+    const anchorX = rect.left - position.x;
+    const anchorY = rect.top - position.y;
+    position = {
+      x: voidrClamp(x, margin - anchorX, width - rect.width - margin - anchorX),
+      y: voidrClamp(y, margin - anchorY, height - rect.height - margin - anchorY),
+    };
+    panel.style.setProperty('--voidr-rec-offset-x', `${position.x}px`);
+    panel.style.setProperty('--voidr-rec-offset-y', `${position.y}px`);
+
+    const above = anchorY + position.y;
+    const below = height - (above + rect.height);
+    panel.dataset.voidrMenuSide = below > above ? 'below' : 'above';
+    panel.style.setProperty('--voidr-rec-menu-space', `${Math.max(0, Math.max(above, below) - 20)}px`);
+  }
+
+  function rememberPosition() {
+    if (!lifecycleGeneration) return;
+    try {
+      chrome.runtime.sendMessage(
+        { action: 'voidr:saveRecordingToolbarPosition', lifecycleGeneration, position },
+        () => void chrome.runtime.lastError,
+      );
+    } catch (_) {}
+  }
+
+  if (savedPosition) move(savedPosition.x, savedPosition.y);
+
+  handle.addEventListener('pointerdown', (event) => {
+    if (event.button !== 0 || drag) return;
+    event.preventDefault();
+    handle.setPointerCapture(event.pointerId);
+    drag = {
+      id: event.pointerId,
+      x: position.x - event.clientX,
+      y: position.y - event.clientY,
+    };
+    handle.dataset.dragging = 'true';
+  });
+  handle.addEventListener('pointermove', (event) => {
+    if (drag?.id !== event.pointerId) return;
+    move(drag.x + event.clientX, drag.y + event.clientY);
+  });
+  function endDrag(event) {
+    if (drag?.id !== event.pointerId) return;
+    drag = null;
+    delete handle.dataset.dragging;
+    rememberPosition();
+  }
+  handle.addEventListener('pointerup', endDrag);
+  handle.addEventListener('pointercancel', endDrag);
+  handle.addEventListener('lostpointercapture', endDrag);
+  handle.addEventListener('keydown', (event) => {
+    const offsets = { ArrowLeft: [-24, 0], ArrowRight: [24, 0], ArrowUp: [0, -24], ArrowDown: [0, 24] };
+    const offset = offsets[event.key];
+    if (!offset || drag) return;
+    event.preventDefault();
+    event.stopPropagation();
+    move(position.x + offset[0], position.y + offset[1]);
+    rememberPosition();
+  });
+
+  function keepVisible() {
+    if (panel.dataset.voidrMenuSide) move(position.x, position.y);
+  }
+  const observer = new ResizeObserver(() => {
+    if (panel.isConnected) {
+      keepVisible();
+    } else {
+      observer.disconnect();
+      window.removeEventListener('resize', keepVisible);
+    }
+  });
+  observer.observe(panel);
+  window.addEventListener('resize', keepVisible);
+}
+
 async function startVoidrSessionRecording(testCaseName, options = {}) {
   try {
     const { mode, slug, userId, effectiveName } = buildRecordingContext(testCaseName, options);
@@ -1041,7 +1127,7 @@ async function startVoidrSessionRecording(testCaseName, options = {}) {
 
     const border = document.createElement('div');
     border.className =
-      'voidr-rec-border' +
+      'voidr-ds voidr-rec-border' +
       (options.mode === 'defect' ? ' voidr-rec-border--defect' : '') +
       (options.mode === 'evidence' ? ' voidr-rec-border--evidence' : '') +
       (options.mode === 'loop-test' ? ' voidr-rec-border--loop-test' : '') +
@@ -1056,7 +1142,7 @@ async function startVoidrSessionRecording(testCaseName, options = {}) {
     let countdownPromise = Promise.resolve();
     if (!options.skipCountdown) {
       countdown = document.createElement('div');
-      countdown.className = 'voidr-rec-countdown';
+      countdown.className = 'voidr-ds voidr-rec-countdown';
       markVerificationOverlay(countdown);
       document.documentElement.appendChild(countdown);
 
@@ -1135,6 +1221,9 @@ async function startVoidrSessionRecording(testCaseName, options = {}) {
             ? `Gravando evidência — &quot;${escapeHtml(evidenceCaseName)}&quot;`
             : `Gravando sessão — &quot;${escapeHtml(effectiveName)}&quot;`;
     const recorderBrandHtml = `
+      <button class="voidr-rec-move" type="button" aria-label="Mover barra de gravação com as setas" title="Arraste para mover a barra. Pelo teclado, use as setas.">
+        ${voidrIcon('GripVertical', 16)}
+      </button>
       <div class="voidr-rec-brand" aria-label="Voidr">
         <img src="${escapeHtml(chrome.runtime.getURL('assets/logo-light.svg'))}" alt="" />
       </div>`;
@@ -1163,7 +1252,7 @@ async function startVoidrSessionRecording(testCaseName, options = {}) {
 
     const panel = document.createElement('div');
     panel.className =
-      'voidr-rec-panel' +
+      'voidr-ds voidr-rec-panel' +
       (options.mode === 'evidence' ? ' voidr-rec-panel--evidence' : '') +
       (options.mode === 'loop-test' ? ' voidr-rec-panel--loop-test' : '') +
       (options.mode === 'verification' ? ' voidr-rec-panel--verification' : '');
@@ -1261,6 +1350,7 @@ async function startVoidrSessionRecording(testCaseName, options = {}) {
         ${recFlowsHtml}
       `;
     document.documentElement.appendChild(panel);
+    enableRecordingToolbarMovement(panel, options.toolbarPosition);
 
     let recordingTimer = null;
     let annotationShortcut = null;
@@ -1764,7 +1854,11 @@ async function startVoidrSessionRecording(testCaseName, options = {}) {
             showRecordingDoneBanner(mode);
             return;
           }
-          startVoidrSessionRecording(testCaseName, { ...options, skipCountdown: false });
+          startVoidrSessionRecording(testCaseName, {
+            ...options,
+            skipCountdown: false,
+            toolbarPosition: null,
+          });
         },
       );
     });
@@ -2046,7 +2140,7 @@ async function startVoidrSessionRecording(testCaseName, options = {}) {
 function showDiscardedBanner() {
   document.querySelectorAll('.voidr-onb-done').forEach((n) => n.remove());
   const banner = document.createElement('div');
-  banner.className = 'voidr-onb-done voidr-onb-done--discard';
+  banner.className = 'voidr-ds voidr-onb-done voidr-onb-done--discard';
   banner.innerHTML = `
     ${voidrIcon('CircleX', 14)}
     Sessão descartada.
@@ -2060,7 +2154,7 @@ function showDiscardedBanner() {
 function showDiscardFailedBanner(reason) {
   document.querySelectorAll('.voidr-onb-done').forEach((n) => n.remove());
   const banner = document.createElement('div');
-  banner.className = 'voidr-onb-done voidr-onb-done--warn';
+  banner.className = 'voidr-ds voidr-onb-done voidr-onb-done--warn';
   const message =
     typeof reason === 'string' && reason
       ? reason
@@ -2075,7 +2169,7 @@ function showDiscardFailedBanner(reason) {
 function showCaptureFailedBanner(confirmationPending) {
   document.querySelectorAll('.voidr-onb-done').forEach((n) => n.remove());
   const banner = document.createElement('div');
-  banner.className = 'voidr-onb-done voidr-onb-done--warn';
+  banner.className = 'voidr-ds voidr-onb-done voidr-onb-done--warn';
   const message = confirmationPending
     ? 'A finalização ainda não foi confirmada. Clique em “Tentar novamente” para verificar a mesma gravação.'
     : 'A gravação não foi selada. Clique em “Tentar novamente”; seus dados continuam preservados.';
@@ -2092,7 +2186,7 @@ function showCaptureFailedBanner(confirmationPending) {
 function showLoopTestAttachmentPendingBanner() {
   document.querySelectorAll('.voidr-onb-done').forEach((n) => n.remove());
   const banner = document.createElement('div');
-  banner.className = 'voidr-onb-done voidr-onb-done--warn';
+  banner.className = 'voidr-ds voidr-onb-done voidr-onb-done--warn';
   banner.innerHTML = `
     ${voidrIcon('AlertCircle', 14)}
     Gravação selada e preservada. O vínculo com o Loop ficou pendente; não grave novamente.
@@ -2106,7 +2200,7 @@ function showLoopTestAttachmentPendingBanner() {
 function showCapturePendingBanner(mode) {
   document.querySelectorAll('.voidr-onb-done').forEach((n) => n.remove());
   const banner = document.createElement('div');
-  banner.className = 'voidr-onb-done voidr-onb-done--pending';
+  banner.className = 'voidr-ds voidr-onb-done voidr-onb-done--pending';
   const where =
     mode === 'onboarding'
       ? 'na sessão vinculada'
@@ -2126,7 +2220,7 @@ function showCapturePendingBanner(mode) {
 function showRecordingDoneBanner(mode) {
   document.querySelectorAll('.voidr-onb-done').forEach((n) => n.remove());
   const banner = document.createElement('div');
-  banner.className = 'voidr-onb-done';
+  banner.className = 'voidr-ds voidr-onb-done';
   const message =
     mode === 'onboarding'
       ? 'Sessão capturada com sucesso — pode fechar esta aba e voltar à Voidr.'
@@ -2242,6 +2336,7 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
         skipCountdown: request.showCountdown !== true,
         collectorAlreadyInitialized: true,
         lifecycleGeneration: request.lifecycleGeneration,
+        toolbarPosition: request.toolbarPosition,
         stopCapability: request.stopCapability,
       })
         .then(sendResponse)
@@ -2406,7 +2501,7 @@ function showLoopLaunchStatus(state, code = null) {
               detail: 'Validando o link e conectando o gravador…',
             };
   const panel = markVerificationOverlay(document.createElement('section'));
-  panel.className = `voidr-loop-launch-status${isError ? ' is-error' : ''}`;
+  panel.className = `voidr-ds voidr-loop-launch-status${isError ? ' is-error' : ''}`;
   panel.setAttribute('role', isError ? 'alert' : 'status');
   panel.setAttribute('aria-live', 'polite');
   panel.innerHTML = `
@@ -2783,7 +2878,7 @@ async function showLoopTestDoneBanner(loopTest) {
   const scenarioShort = shortLoopTestScenarioId(loopTest.scenarioId);
 
   const banner = document.createElement('div');
-  banner.className = 'voidr-loop-banner voidr-loop-banner--complete';
+  banner.className = 'voidr-ds voidr-loop-banner voidr-loop-banner--complete';
   banner.innerHTML = `
     ${voidrIcon('CheckCircle2', 14)}
     <span>Gravação concluída — o primeiro ciclo do loop foi iniciado <span class="voidr-loop-banner-scenario">${escapeHtml(scenarioShort)}</span></span>
@@ -2812,7 +2907,7 @@ async function showLoopTestDoneBanner(loopTest) {
 async function showLoopCycleDoneBanner(loopTest) {
   document.querySelectorAll('.voidr-onb-done, .voidr-loop-banner').forEach((n) => n.remove());
   const banner = document.createElement('div');
-  banner.className = 'voidr-loop-banner voidr-loop-banner--complete';
+  banner.className = 'voidr-ds voidr-loop-banner voidr-loop-banner--complete';
   banner.innerHTML = `
     ${voidrIcon('CheckCircle2', 14)}
     <span>Ciclo #${Number(loopTest.cycleNumber) || 1} concluído. A Voidr pode consolidar as evidências para o agente de código.</span>

@@ -25,9 +25,16 @@ test('popup and recording overlays consume the packaged Voidr token contract', (
   assert.match(tokenCss, /--burnt-sienna-light:/);
   assert.match(tokenCss, /--shadow-menu:\s*0 10px 30px/);
   assert.match(popup, /shared\/voidr-design-system\.css/);
+  assert.match(popup, /<html[^>]*class="voidr-ds"/);
+  assert.match(tokenCss, /\.voidr-ds\s*\{\s*color-scheme: dark/);
+  assert.doesNotMatch(
+    tokenCss,
+    /(^|\n)\s*(?::root\b|\*(?=\s*\{|::|,)|(?:button|input|select|textarea):focus-visible)/,
+  );
+  assert.doesNotMatch(contentCss, /@keyframes spin\s*\{/);
   assert.match(
     background,
-    /css:\s*\['shared\/voidr-design-system\.css',\s*'content\/content\.css'\]/,
+    /const RECORDING_UI_STYLES = \['shared\/voidr-design-system\.css', 'content\/content\.css'\]/,
   );
   assert.equal(
     manifest.content_scripts.some((script) => script.matches.includes('<all_urls>')),
@@ -61,7 +68,6 @@ test('popup and recording overlays consume the packaged Voidr token contract', (
     contentCss,
     /\.voidr-rec-brand[\s\S]*border-right:\s*1px solid var\(--border-color-subtle\)/,
   );
-  assert.match(contentCss, /max-width:\s*640px[\s\S]*\.voidr-rec-brand[\s\S]*width:\s*25px/);
   assert.match(popupJs, /getIcon\('Activity', 24, 1\.5\)/);
   assert.equal(
     (contentJs.match(/<svg\b/g) || []).length,

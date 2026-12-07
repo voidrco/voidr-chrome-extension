@@ -185,8 +185,9 @@
 .voidr-rec-panel {
   position: fixed;
   left: 50%;
-  transform: translateX(-50%);
+  transform: translate(calc(-50% + var(--voidr-rec-offset-x, 0px)), var(--voidr-rec-offset-y, 0px));
   bottom: 20px;
+  width: max-content;
   max-width: min(90vw, 720px);
   background: var(--background-elevated);
   border: 1px solid var(--border-color);
@@ -198,9 +199,34 @@
   flex-wrap: wrap;
   gap: 10px 14px;
   z-index: 2147483647;
-  backdrop-filter: blur(10px) saturate(135%);
   box-shadow: var(--shadow-panel);
   font-family: var(--font-sans);
+}
+
+.voidr-rec-move {
+  display: grid;
+  place-items: center;
+  flex: 0 0 24px;
+  width: 24px;
+  height: var(--input-height-sm);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.voidr-rec-move:hover,
+.voidr-rec-move[data-dragging] {
+  background: var(--hover-color-strong);
+}
+
+.voidr-rec-move[data-dragging] {
+  cursor: grabbing;
 }
 
 /* Legacy mode classes are intentionally visually neutral. Capture intent is
@@ -238,19 +264,16 @@
   max-width: 760px;
   min-height: 58px;
   padding: 8px 9px 8px 12px;
-  flex-wrap: nowrap;
   gap: 10px;
   border-radius: var(--radius-panel);
 }
 
 .voidr-rec-brand {
   display: inline-flex;
-  width: 58px;
   height: var(--input-height-sm);
   padding-right: 10px;
   align-items: center;
   flex: 0 0 auto;
-  overflow: hidden;
   border-right: 1px solid var(--border-color-subtle);
 }
 
@@ -321,6 +344,18 @@
   background: var(--background-elevated);
   box-shadow: var(--shadow-menu);
   backdrop-filter: blur(18px);
+}
+
+.voidr-rec-panel[data-voidr-menu-side]
+  :is(.voidr-rec-tool-menu, .voidr-rec-more-menu, .voidr-rec-signal-panel) {
+  max-height: var(--voidr-rec-menu-space);
+  overflow: auto;
+}
+
+.voidr-rec-panel[data-voidr-menu-side='below']
+  :is(.voidr-rec-tool-menu, .voidr-rec-more-menu, .voidr-rec-signal-panel) {
+  top: calc(100% + 10px);
+  bottom: auto;
 }
 
 .voidr-rec-tool-menu[hidden],
@@ -890,10 +925,12 @@
 
 .voidr-rec-actions {
   display: flex;
+  flex: 0 1 100%;
+  flex-wrap: wrap;
   align-items: center;
+  justify-content: center;
   gap: 8px;
-  margin-left: auto;
-  flex-shrink: 0;
+  min-width: 0;
 }
 
 .voidr-rec-flows {
@@ -937,6 +974,8 @@
   color: var(--text-primary) !important;
   border: 1px solid var(--border-color) !important;
   min-height: var(--input-height-sm);
+  width: auto;
+  margin: 0;
   padding: 0 10px;
   border-radius: var(--radius-md);
   cursor: pointer;
@@ -1004,10 +1043,6 @@
   line-height: 1.35;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.voidr-rec-panel--verification:has(.voidr-rec-voice-caption:not([hidden])) {
-  flex-wrap: wrap;
 }
 
 /* ── Verification handoff ──────────────────────────────────────────────── */
@@ -1447,19 +1482,10 @@
     display: none;
   }
 
-  .voidr-rec-panel--loop-test:has(.voidr-rec-live) .voidr-rec-actions {
-    margin-left: auto;
-  }
-
   .voidr-rec-panel--verification .voidr-rec-title,
   .voidr-rec-panel--verification .voidr-rec-capture > span,
   .voidr-rec-panel--verification .voidr-rec-voice > span {
     display: none;
-  }
-
-  .voidr-rec-brand {
-    width: 25px;
-    padding-right: 8px;
   }
 
   .voidr-rec-signal-panel {
@@ -1559,7 +1585,7 @@
 
 .voidr-rec-spinner {
   display: inline-flex;
-  animation: spin 1s linear infinite;
+  animation: voidr-onb-spin 1s linear infinite;
 }
 
 @keyframes voidr-onb-slide-down {
@@ -1643,7 +1669,7 @@
   fill: none !important;
 }
 
-@keyframes spin {
+@keyframes voidr-onb-spin {
   0% {
     transform: rotate(0deg);
   }

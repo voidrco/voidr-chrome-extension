@@ -310,6 +310,10 @@ function normalizeActiveRecording(recording) {
     evidence: recording.evidence || recording.initOptions?.meta?.evidence || null,
     loopTest: recording.loopTest || recording.initOptions?.meta?.loopTest || null,
     flows: recording.flows || recording.initOptions?.meta?.flows || [],
+    toolbarPosition:
+      Number.isFinite(recording.toolbarPosition?.x) && Number.isFinite(recording.toolbarPosition?.y)
+        ? { x: recording.toolbarPosition.x, y: recording.toolbarPosition.y }
+        : null,
     sessionIds,
     startedAt: recording.startedAt || Date.now(),
     lifecycle: ['starting', 'recording', 'stopping'].includes(recording.lifecycle)
@@ -1094,12 +1098,23 @@ async function contextoDeAcesso(tabId) {
   return `aba=${tabId} url=${url} origens=${JSON.stringify(origins)}`;
 }
 
-async function ensureContentCss(tabId) {
-  try {
-    await chrome.scripting.insertCSS({ target: { tabId }, files: ['content/content.css'] });
-  } catch (e) {
-    console.error('[Voidr] falha ao injetar content.css —', e?.message || e);
-  }
+const RECORDING_UI_STYLES = ['shared/voidr-design-system.css', 'content/content.css'];
+const RECORDING_UI_SCRIPTS = [
+  'background/session-stop-helpers.js',
+  'assets/lucide-icons.js',
+  'shared/recording-signal-helpers.js',
+  'shared/live-evidence-inspector.js',
+  'shared/verification-handoff-ux.js',
+  'content/content.js',
+];
+
+function insertRecordingStyles(tabId) {
+  return chrome.scripting.insertCSS({ target: { tabId }, files: RECORDING_UI_STYLES });
+}
+
+async function injectRecordingUi(tabId) {
+  await insertRecordingStyles(tabId);
+  await chrome.scripting.executeScript({ target: { tabId }, files: RECORDING_UI_SCRIPTS });
 }
 
 // A final chunk can spend several seconds in anonymization + local/cloud
@@ -1300,11 +1315,14 @@ async function sendResumeRecordingUi(tabId, recording, { showCountdown = false }
     flows: recording.flows,
     applicationId: recording.initOptions?.applicationId || null,
     lifecycleGeneration: recording.lifecycleGeneration,
+    toolbarPosition: recording.toolbarPosition,
     stopCapability,
     showCountdown,
   };
 
-  await ensureContentCss(tabId);
+  await insertRecordingStyles(tabId).catch((error) => {
+    console.warn('[Voidr] Recording styles unavailable after navigation', error?.message);
+  });
   let lastError = null;
   let receiverResponded = false;
   for (let attempt = 0; attempt < 3; attempt += 1) {
@@ -1323,21 +1341,7 @@ async function sendResumeRecordingUi(tabId, recording, { showCountdown = false }
 
   if (receiverResponded) return false;
   try {
-    await chrome.scripting.insertCSS({
-      target: { tabId },
-      files: ['shared/voidr-design-system.css', 'content/content.css'],
-    });
-    await chrome.scripting.executeScript({
-      target: { tabId },
-      files: [
-        'background/session-stop-helpers.js',
-        'assets/lucide-icons.js',
-        'shared/recording-signal-helpers.js',
-        'shared/live-evidence-inspector.js',
-        'shared/verification-handoff-ux.js',
-        'content/content.js',
-      ],
-    });
+    await injectRecordingUi(tabId);
     await new Promise((resolve) => setTimeout(resolve, 300));
     const response = await chrome.tabs.sendMessage(tabId, payload);
     if (response?.success !== true) {
@@ -1566,14 +1570,9 @@ async function ensureTargetContentScript(tabId) {
       js: [
         'shared/loop-bootstrap-helpers.js',
         'content/bootstrap.js',
-        'background/session-stop-helpers.js',
-        'assets/lucide-icons.js',
-        'shared/recording-signal-helpers.js',
-        'shared/live-evidence-inspector.js',
-        'shared/verification-handoff-ux.js',
-        'content/content.js',
+        ...RECORDING_UI_SCRIPTS,
       ],
-      css: ['shared/voidr-design-system.css', 'content/content.css'],
+      css: RECORDING_UI_STYLES,
       runAt: 'document_end',
       persistAcrossSessions: false,
     };
@@ -2180,10 +2179,7 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
         try {
           await chrome.tabs.sendMessage(tab.id, payload);
         } catch (_) {
-          await chrome.scripting.executeScript({
-            target: { tabId: tab.id },
-            files: ['content/content.js'],
-          });
+          await injectRecordingUi(tab.id);
           await new Promise((resolve) => setTimeout(resolve, 120));
           await chrome.tabs.sendMessage(tab.id, payload);
         }
@@ -2541,6 +2537,28 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
       getSafeRecordingState()
         .then(sendResponse)
         .catch(() => sendResponse({ active: null, startupFailure: null }));
+      return true;
+
+    case 'voidr:saveRecordingToolbarPosition':
+      withRecordingStateLock(async () => {
+        const { lifecycleGeneration, position } = request;
+        if (!Number.isFinite(position?.x) || !Number.isFinite(position?.y)) return false;
+        const recording = await hydrateActiveRecordingUnlocked();
+        if (
+          recording?.lifecycle !== 'recording' ||
+          recording.lifecycleGeneration !== lifecycleGeneration ||
+          !isTrackedRecordingTab(recording, sender?.tab?.id)
+        ) {
+          return false;
+        }
+        await writeActiveRecordingUnlocked({
+          ...recording,
+          toolbarPosition: { x: position.x, y: position.y },
+        });
+        return true;
+      })
+        .then((success) => sendResponse({ success }))
+        .catch(() => sendResponse({ success: false }));
       return true;
 
     case 'voidr:loopStartupFailed':
@@ -3504,11 +3522,7 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
         } catch (e) {
           // Fallback: inject content script and retry once
           try {
-            await chrome.scripting.executeScript({
-              target: { tabId: targetTabId },
-              files: ['content/content.js'],
-            });
-            await ensureContentCss(targetTabId);
+            await injectRecordingUi(targetTabId);
             await new Promise((r) => setTimeout(r, 100));
             await chrome.tabs.sendMessage(targetTabId, payload);
             sendResponse({ success: true, forwarded: true, injected: true, tabId: targetTabId });
@@ -3599,11 +3613,7 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
               sendResponse(await waitForCollectorStartup(targetTabId, startedAfter));
               return;
             }
-            await chrome.scripting.executeScript({
-              target: { tabId: targetTabId },
-              files: ['content/content.js'],
-            });
-            await ensureContentCss(targetTabId);
+            await injectRecordingUi(targetTabId);
             await new Promise((r) => setTimeout(r, 100));
             try {
               targetResponse = await chrome.tabs.sendMessage(targetTabId, payload);
