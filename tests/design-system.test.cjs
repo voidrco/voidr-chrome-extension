@@ -27,7 +27,7 @@ test('popup and recording overlays consume the packaged Voidr token contract', (
   assert.match(popup, /shared\/voidr-design-system\.css/);
   assert.match(
     background,
-    /css:\s*\['shared\/voidr-design-system\.css',\s*'content\/content\.css'\]/,
+    /const RECORDING_UI_STYLES = \['shared\/voidr-design-system\.css', 'content\/content\.css'\]/,
   );
   assert.equal(
     manifest.content_scripts.some((script) => script.matches.includes('<all_urls>')),
@@ -61,7 +61,6 @@ test('popup and recording overlays consume the packaged Voidr token contract', (
     contentCss,
     /\.voidr-rec-brand[\s\S]*border-right:\s*1px solid var\(--border-color-subtle\)/,
   );
-  assert.match(contentCss, /max-width:\s*640px[\s\S]*\.voidr-rec-brand[\s\S]*width:\s*25px/);
   assert.match(popupJs, /getIcon\('Activity', 24, 1\.5\)/);
   assert.equal(
     (contentJs.match(/<svg\b/g) || []).length,

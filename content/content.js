@@ -1017,6 +1017,97 @@ async function captureVerificationScreen(annotationContext) {
   }
 }
 
+function enableRecordingToolbarMovement(panel) {
+  const handle = panel.querySelector('.voidr-rec-move');
+  const generation = panel.dataset.voidrLifecycleGeneration;
+  const storageKey = 'voidr_recording_toolbar_position';
+  const margin = 8;
+  let position = { x: 0, y: 0 };
+  let drag = null;
+
+  function move(x, y) {
+    const rect = panel.getBoundingClientRect();
+    const { clientWidth: width, clientHeight: height } = document.documentElement;
+    const anchorX = rect.left - position.x;
+    const anchorY = rect.top - position.y;
+    position = {
+      x: voidrClamp(x, margin - anchorX, width - rect.width - margin - anchorX),
+      y: voidrClamp(y, margin - anchorY, height - rect.height - margin - anchorY),
+    };
+    panel.style.setProperty('--voidr-rec-offset-x', `${position.x}px`);
+    panel.style.setProperty('--voidr-rec-offset-y', `${position.y}px`);
+
+    const above = anchorY + position.y;
+    const below = height - (above + rect.height);
+    panel.dataset.voidrMenuSide = below > above ? 'below' : 'above';
+    panel.style.setProperty('--voidr-rec-menu-space', `${Math.max(0, Math.max(above, below) - 20)}px`);
+  }
+
+  function rememberPosition() {
+    if (!generation) return;
+    try {
+      sessionStorage.setItem(storageKey, JSON.stringify({ generation, ...position }));
+    } catch (_) {}
+  }
+
+  if (generation) {
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(storageKey));
+      if (saved?.generation === generation && Number.isFinite(saved.x) && Number.isFinite(saved.y)) {
+        move(saved.x, saved.y);
+      }
+    } catch (_) {}
+  }
+
+  handle.addEventListener('pointerdown', (event) => {
+    if (event.button !== 0 || drag) return;
+    event.preventDefault();
+    handle.setPointerCapture(event.pointerId);
+    drag = {
+      id: event.pointerId,
+      x: position.x - event.clientX,
+      y: position.y - event.clientY,
+    };
+    handle.dataset.dragging = 'true';
+  });
+  handle.addEventListener('pointermove', (event) => {
+    if (drag?.id !== event.pointerId) return;
+    move(drag.x + event.clientX, drag.y + event.clientY);
+  });
+  function endDrag(event) {
+    if (drag?.id !== event.pointerId) return;
+    drag = null;
+    delete handle.dataset.dragging;
+    rememberPosition();
+  }
+  handle.addEventListener('pointerup', endDrag);
+  handle.addEventListener('pointercancel', endDrag);
+  handle.addEventListener('lostpointercapture', endDrag);
+  handle.addEventListener('keydown', (event) => {
+    const offsets = { ArrowLeft: [-24, 0], ArrowRight: [24, 0], ArrowUp: [0, -24], ArrowDown: [0, 24] };
+    const offset = offsets[event.key];
+    if (!offset || drag) return;
+    event.preventDefault();
+    event.stopPropagation();
+    move(position.x + offset[0], position.y + offset[1]);
+    rememberPosition();
+  });
+
+  function keepVisible() {
+    if (panel.dataset.voidrMenuSide) move(position.x, position.y);
+  }
+  const observer = new ResizeObserver(() => {
+    if (panel.isConnected) {
+      keepVisible();
+    } else {
+      observer.disconnect();
+      window.removeEventListener('resize', keepVisible);
+    }
+  });
+  observer.observe(panel);
+  window.addEventListener('resize', keepVisible);
+}
+
 async function startVoidrSessionRecording(testCaseName, options = {}) {
   try {
     const { mode, slug, userId, effectiveName } = buildRecordingContext(testCaseName, options);
@@ -1135,6 +1226,9 @@ async function startVoidrSessionRecording(testCaseName, options = {}) {
             ? `Gravando evidência — &quot;${escapeHtml(evidenceCaseName)}&quot;`
             : `Gravando sessão — &quot;${escapeHtml(effectiveName)}&quot;`;
     const recorderBrandHtml = `
+      <button class="voidr-rec-move" type="button" aria-label="Mover barra de gravação com as setas" title="Arraste para mover a barra. Pelo teclado, use as setas.">
+        ${voidrIcon('GripVertical', 16)}
+      </button>
       <div class="voidr-rec-brand" aria-label="Voidr">
         <img src="${escapeHtml(chrome.runtime.getURL('assets/logo-light.svg'))}" alt="" />
       </div>`;
@@ -1261,6 +1355,7 @@ async function startVoidrSessionRecording(testCaseName, options = {}) {
         ${recFlowsHtml}
       `;
     document.documentElement.appendChild(panel);
+    enableRecordingToolbarMovement(panel);
 
     let recordingTimer = null;
     let annotationShortcut = null;
