@@ -25,6 +25,13 @@ test('popup and recording overlays consume the packaged Voidr token contract', (
   assert.match(tokenCss, /--burnt-sienna-light:/);
   assert.match(tokenCss, /--shadow-menu:\s*0 10px 30px/);
   assert.match(popup, /shared\/voidr-design-system\.css/);
+  assert.match(popup, /<html[^>]*class="voidr-ds"/);
+  assert.match(tokenCss, /\.voidr-ds\s*\{\s*color-scheme: dark/);
+  assert.doesNotMatch(
+    tokenCss,
+    /(^|\n)\s*(?::root\b|\*(?=\s*\{|::|,)|(?:button|input|select|textarea):focus-visible)/,
+  );
+  assert.doesNotMatch(contentCss, /@keyframes spin\s*\{/);
   assert.match(
     background,
     /const RECORDING_UI_STYLES = \['shared\/voidr-design-system\.css', 'content\/content\.css'\]/,

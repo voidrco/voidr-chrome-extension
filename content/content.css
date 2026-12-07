@@ -1585,7 +1585,7 @@
 
 .voidr-rec-spinner {
   display: inline-flex;
-  animation: spin 1s linear infinite;
+  animation: voidr-onb-spin 1s linear infinite;
 }
 
 @keyframes voidr-onb-slide-down {
@@ -1669,7 +1669,7 @@
   fill: none !important;
 }
 
-@keyframes spin {
+@keyframes voidr-onb-spin {
   0% {
     transform: rotate(0deg);
   }

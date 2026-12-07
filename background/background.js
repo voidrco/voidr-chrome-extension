@@ -310,6 +310,10 @@ function normalizeActiveRecording(recording) {
     evidence: recording.evidence || recording.initOptions?.meta?.evidence || null,
     loopTest: recording.loopTest || recording.initOptions?.meta?.loopTest || null,
     flows: recording.flows || recording.initOptions?.meta?.flows || [],
+    toolbarPosition:
+      Number.isFinite(recording.toolbarPosition?.x) && Number.isFinite(recording.toolbarPosition?.y)
+        ? { x: recording.toolbarPosition.x, y: recording.toolbarPosition.y }
+        : null,
     sessionIds,
     startedAt: recording.startedAt || Date.now(),
     lifecycle: ['starting', 'recording', 'stopping'].includes(recording.lifecycle)
@@ -1311,6 +1315,7 @@ async function sendResumeRecordingUi(tabId, recording, { showCountdown = false }
     flows: recording.flows,
     applicationId: recording.initOptions?.applicationId || null,
     lifecycleGeneration: recording.lifecycleGeneration,
+    toolbarPosition: recording.toolbarPosition,
     stopCapability,
     showCountdown,
   };
@@ -2532,6 +2537,28 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
       getSafeRecordingState()
         .then(sendResponse)
         .catch(() => sendResponse({ active: null, startupFailure: null }));
+      return true;
+
+    case 'voidr:saveRecordingToolbarPosition':
+      withRecordingStateLock(async () => {
+        const { lifecycleGeneration, position } = request;
+        if (!Number.isFinite(position?.x) || !Number.isFinite(position?.y)) return false;
+        const recording = await hydrateActiveRecordingUnlocked();
+        if (
+          recording?.lifecycle !== 'recording' ||
+          recording.lifecycleGeneration !== lifecycleGeneration ||
+          !isTrackedRecordingTab(recording, sender?.tab?.id)
+        ) {
+          return false;
+        }
+        await writeActiveRecordingUnlocked({
+          ...recording,
+          toolbarPosition: { x: position.x, y: position.y },
+        });
+        return true;
+      })
+        .then((success) => sendResponse({ success }))
+        .catch(() => sendResponse({ success: false }));
       return true;
 
     case 'voidr:loopStartupFailed':

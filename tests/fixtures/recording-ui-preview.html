@@ -45,7 +45,7 @@
       }
     </style>
   </head>
-  <body>
+  <body class="voidr-ds">
     <main class="fixture-app">
       <span class="fixture-kicker">Checkout · ambiente local</span>
       <h1 class="fixture-title">Confirme o pagamento depois de uma falha transitória.</h1>
@@ -57,7 +57,7 @@
     <script>
       const icon = (name, size = 14) => globalThis.getIcon(name, size);
       const panel = document.createElement('div');
-      panel.className = 'voidr-rec-panel voidr-rec-panel--verification';
+      panel.className = 'voidr-ds voidr-rec-panel voidr-rec-panel--verification';
       panel.setAttribute('data-voidr-verification-overlay', 'true');
       panel.innerHTML = `
         <div class="voidr-rec-brand" aria-label="Voidr"><img src="../../assets/logo-light.svg" alt="" /></div>
